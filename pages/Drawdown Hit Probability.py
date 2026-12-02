@@ -96,7 +96,7 @@ def compute_table(df: pd.DataFrame, ticker_: str, horizons_: list[int], threshol
 
     for i, h in enumerate(horizons_):
         future_lows = pd.concat([low.shift(-k) for k in range(1, h + 1)], axis=1)
-        min_future_low = future_lows.min(axis=1)
+        min_future_low = future_lows.min(axis=1, skipna=False)
 
         mask = min_future_low.notna() & base.notna()
         min_future_low = min_future_low[mask]
