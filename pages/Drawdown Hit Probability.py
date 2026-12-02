@@ -32,7 +32,7 @@ default_thresholds = [0.02, 0.03, 0.05, 0.07, 0.10, 0.15, 0.20, 0.25, 0.30]
 thresholds_pct = st.sidebar.multiselect(
     "Thresholds (%)",
     options=[1, 2, 3, 4, 5, 7, 10, 12, 15, 20, 25, 30, 35, 40,50,55,60,70,80,85,90],
-    default=[2, 3, 5, 7, 10, 15, 20, 25, 30]
+    default=[1, 2, 3, 4, 5, 7, 10, 12, 15, 20, 25, 30, 35, 40,50,55,60,70,80,85,90]
 )
 thresholds = sorted([x / 100.0 for x in set(thresholds_pct)])
 
