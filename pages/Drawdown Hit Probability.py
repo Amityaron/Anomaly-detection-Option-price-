@@ -23,7 +23,7 @@ start_date = st.sidebar.text_input("Start date (YYYY-MM-DD)", value="2008-01-01"
 default_horizons = [1, 3, 5, 10, 15, 20, 25, 30,50,60,90,100,150]
 horizons = st.sidebar.multiselect(
     "Horizons (trading days)",
-    options=list(range(1, 61)),
+    options=list(range(1, 200)),
     default=default_horizons
 )
 horizons = sorted(set(horizons))
