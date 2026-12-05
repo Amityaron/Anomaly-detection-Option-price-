@@ -39,12 +39,12 @@ def historical_stats(p, sessions):
         ret = q.pct_change(fill_method=None).dropna()
         row = dict(Period=label, Start=q.index[0].date(), End=end.date(),
                    Observations=len(ret), Status='Full' if full else 'Insufficient history')
-        for name in ['Mean', 'Volatility', 'Variance', 'CAGR', 'Total Return', 'Log Growth']:
+        for name in ['Daily Mean', 'Mean', 'Volatility', 'Variance', 'CAGR', 'Total Return', 'Log Growth']:
             row[name] = np.nan
         if full and len(ret) >= 2:
             years = (q.index[-1] - q.index[0]).days / 365.2425
             if years > 0:
-                row.update({'Mean': ret.mean()*sessions,
+                row.update({'Daily Mean': ret.mean(), 'Mean': ret.mean()*sessions,
                             'Volatility': ret.std(ddof=0)*np.sqrt(sessions),
                             'Variance': ret.var(ddof=0)*sessions,
                             'CAGR': np.expm1(np.log(q.iloc[-1]/q.iloc[0])/years),
@@ -88,16 +88,17 @@ def after_tax_cagr(g, years, tax, realized_fraction=0):
 
 with st.sidebar:
     st.header('Market data')
-    ticker = st.text_input('Base asset ticker', 'QQQ').strip().upper()
+    choice = st.selectbox('Base asset', ['QQQ', 'SPY', 'ACWI', 'SOXX', 'GLD', 'Other ticker'])
+    ticker = (st.text_input('Yahoo Finance ticker', 'VT') if choice == 'Other ticker' else choice).strip().upper()
     sessions = st.number_input('Trading sessions per year', 1, 366, 252)
     if st.button('Refresh Yahoo data'):
         load_prices.clear()
     st.header('Portfolio assumptions')
     leverage = st.slider('Leverage multiplier', 1., 5., 3., .25)
     w = st.slider('Leveraged asset weight (%)', 0., 100., 50., .5)/100
-    st.metric('Bond weight', f'{1-w:.1%}')
+    st.metric('Bond weight (100% − leveraged weight)', f'{1-w:.1%}')
     r = st.slider('Bond annual rate (%)', 0., 15., 5., .25)/100
-    rate_type = st.radio('Bond rate convention', ['Effective annual yield', 'Model annual log rate'],
+    rate_type = st.radio('Bond rate convention', ['Effective annual yield', 'Model annual log rate'], index=1,
                          help='Select Model annual log rate to reproduce the original inequality with r=0.05.')
     bond_log = np.log1p(r) if rate_type == 'Effective annual yield' else r
     cost = st.slider('Total annual leveraged fund cost (%)', 0., 25., 0., .25)/100
@@ -123,8 +124,11 @@ except Exception as exc:
 stats = historical_stats(prices, sessions)
 st.subheader(f'1. Historical statistics — {ticker}')
 st.caption(f'Available prices: {prices.index[0].date()} to {prices.index[-1].date()} | Annualized daily mean and population volatility')
-formatted = stats.style.format({**{k:'{:.2%}' for k in ['Mean','Volatility','CAGR','Total Return','Log Growth']}, 'Variance':'{:.5f}'}, na_rep='N/A')
+display_stats = stats.rename(columns={'Mean':'Annualized Arithmetic Mean', 'Volatility':'Annualized Volatility', 'Variance':'Annualized Variance', 'CAGR':'Historical CAGR (annualized)', 'Total Return':'Actual Period Return', 'Log Growth':'Annualized Log Growth', 'Daily Mean':'Average Daily Return'})
+display_stats = display_stats[['Start','End','Observations','Status','Actual Period Return','Average Daily Return','Annualized Arithmetic Mean','Annualized Volatility','Annualized Variance','Historical CAGR (annualized)','Annualized Log Growth']]
+formatted = display_stats.style.format({**{k:'{:.2%}' for k in ['Annualized Arithmetic Mean','Annualized Volatility','Historical CAGR (annualized)','Actual Period Return','Annualized Log Growth']}, 'Average Daily Return':'{:.4%}', 'Annualized Variance':'{:.5f}'}, na_rep='N/A')
 st.dataframe(formatted, use_container_width=True)
+st.info('Average Daily Return is the arithmetic average of daily returns. Annualized Arithmetic Mean = daily mean × trading sessions. Actual Period Return is the actual compounded gain/loss during the selected window. Short-window annualized statistics are not forecasts.')
 st.download_button('Download historical statistics (CSV)', stats.to_csv(), f'{ticker}_statistics.csv', 'text/csv')
 valid = stats.index[stats['Mean'].notna()].tolist()
 if not valid:
@@ -133,6 +137,8 @@ if not valid:
 selected = st.selectbox('Historical estimation window', valid, index=valid.index('10 Years') if '10 Years' in valid else len(valid)-1)
 row = stats.loc[selected]
 manual = st.checkbox('Override historical mean and volatility manually')
+if len(valid) and PERIODS[selected] <= 6:
+    st.warning('Short estimation window: annualized mean and volatility may be unstable.')
 if manual:
     key = f'{ticker}_{selected}_{sessions}'
     a,b = st.columns(2)
@@ -154,6 +160,7 @@ left=(a-1)*mu+(1-w)*bond_log-w*cost
 right=(a*a-1)*sigma*sigma/2
 gx,gp=growth(mu,sigma,w,leverage,bond_log,cost)
 st.write(f'Left: {left:.3%} | Right: {right:.3%} | Log-growth advantage: {gp-gx:+.3%}')
+st.caption('Before-tax inequality shown above. After-tax regions use the separate simplified realization model.')
 mode=st.radio('Winning region based on', ['Before tax','After tax (approximation)'], horizontal=True)
 max_sigma=max(.70,sigma*1.15)
 min_mu=min(-.10,mu-.03)
@@ -204,42 +211,5 @@ fig2.add_vline(x=opt*100,line_dash='dash',line_color='green',annotation_text=f'O
 fig2.add_vline(x=w*100,line_dash='dot',line_color='orange')
 fig2.update_layout(xaxis_title='Leveraged allocation (%)',yaxis_title='Modeled annual CAGR (%)',height=420)
 st.plotly_chart(fig2,use_container_width=True)
+st.caption('Model: daily fixed weights, constant bond rate, synthetic leverage, second-order log-growth approximation. Annualized daily volatility is a scaling convention. Tax is a simplified positive-profit realization model, not actual rebalancing tax or tax-lot accounting. Historical estimates are not forecasts.')
 
-st.subheader('4. Modeled capital growth')
-fig3=go.Figure()
-for name,g,fraction in [('Base asset',gx,0),('Selected portfolio',gp,realization),('Optimal portfolio',opt_g,realization)]:
-    t=np.arange(years+1)
-    values=[capital*float(terminal(g,int(n),tax,fraction)) for n in t]
-    fig3.add_scatter(x=t,y=values,name=name,mode='lines')
-fig3.update_layout(xaxis_title='Years',yaxis_title='Capital after hypothetical liquidation tax',height=420)
-st.plotly_chart(fig3,use_container_width=True)
-
-st.subheader('5. Exact historical daily-rebalanced comparison (before tax)')
-st.caption('Synthetic leveraged asset, not actual ETF prices. Daily financing cost is approximated as annual cost divided by trading sessions.')
-p=prices.loc[pd.Timestamp(row['Start']):pd.Timestamp(row['End'])]
-ret=p.pct_change(fill_method=None).dropna()
-levered=leverage*ret-cost/sessions
-bond_daily=np.expm1(bond_log/sessions)
-if (levered<=-1).any():
-    st.warning('Synthetic leveraged asset hits zero or below on at least one day. Historical synthetic comparison suppressed.')
-else:
-    pr=(1-w)*bond_daily+w*levered
-    hist=pd.DataFrame({'Base asset':(1+ret).cumprod(),'Daily rebalanced portfolio':(1+pr).cumprod()})
-    hist.loc[p.index[0]]=1.
-    hist=hist.sort_index()
-    st.line_chart(hist*capital)
-    elapsed=(p.index[-1]-p.index[0]).days/365.2425
-    h=(hist.iloc[-1]**(1/elapsed)-1)
-    st.write('Historical CAGR:', {k:f'{v:.2%}' for k,v in h.items()})
-    st.write('Maximum drawdown:', {k:f'{v:.2%}' for k,v in (hist/hist.cummax()-1).min().items()})
-
-with st.expander('Model assumptions and limitations',expanded=True):
-    st.markdown('''
-- Annualized mean = daily arithmetic mean × sessions; volatility = daily population standard deviation × √sessions. This is a scaling convention, not a forecast of annual variance under serial dependence.
-- The growth formula is a second-order daily log-return approximation; it assumes fixed weights, constant bond return and idealized leverage. Financing and fees are optional explicit inputs.
-- The original formula uses a 5% annual log rate. An effective annual yield of 5% corresponds to log(1.05).
-- The tax model assumes a fixed fraction of positive annual profits is realized and reinvested net of tax, with remaining positive gains taxed at liquidation. It does not calculate actual sales, tax lots, loss offsets, distributions or Israeli currency-specific tax rules.
-- The base asset is assumed to defer capital gains tax until liquidation. With fixed realization fraction, the modeled optimum is unchanged by tax; a realistic tax-aware optimum requires pathwise accounting.
-- Historical CAGR uses actual elapsed calendar time; annualized mean and volatility use the selected trading-session convention. For crypto, consider 365 sessions.
-- Historical statistics and model outputs are not forecasts. Short windows are especially noisy. The historical synthetic comparison is daily rebalanced, not yearly.
-''')
