@@ -86,32 +86,21 @@ def terminal(g, years, tax, realized_fraction=0):
 def after_tax_cagr(g, years, tax, realized_fraction=0):
     return np.expm1(np.log(terminal(g, years, tax, realized_fraction))/years)
 
+st.subheader('Choose base asset')
+with st.form('asset_selection'):
+    ticker_input = st.text_input('Yahoo Finance ticker', value='', placeholder='QQQ / SPY / ACWI')
+    submitted = st.form_submit_button('Load historical statistics', type='primary')
+if submitted:
+    st.session_state['active_ticker'] = ticker_input.strip().upper()
+ticker = st.session_state.get('active_ticker', '')
+if not ticker:
+    st.info('Enter a ticker and click Load historical statistics to begin.')
+    st.stop()
 with st.sidebar:
-    st.header('Market data')
-    choice = st.selectbox('Base asset', ['QQQ', 'SPY', 'ACWI', 'SOXX', 'GLD', 'Other ticker'])
-    ticker = (st.text_input('Yahoo Finance ticker', 'VT') if choice == 'Other ticker' else choice).strip().upper()
     sessions = st.number_input('Trading sessions per year', 1, 366, 252)
     if st.button('Refresh Yahoo data'):
         load_prices.clear()
-    st.header('Portfolio assumptions')
-    leverage = st.slider('Leverage multiplier', 1., 5., 3., .25)
-    w = st.slider('Leveraged asset weight (%)', 0., 100., 50., .5)/100
-    st.metric('Bond weight (100% − leveraged weight)', f'{1-w:.1%}')
-    r = st.slider('Bond annual rate (%)', 0., 15., 5., .25)/100
-    rate_type = st.radio('Bond rate convention', ['Effective annual yield', 'Model annual log rate'], index=1,
-                         help='Select Model annual log rate to reproduce the original inequality with r=0.05.')
-    bond_log = np.log1p(r) if rate_type == 'Effective annual yield' else r
-    cost = st.slider('Total annual leveraged fund cost (%)', 0., 25., 0., .25)/100
-    st.caption('Include financing on borrowed exposure plus fund fees. Zero is the idealized original model.')
-    st.header('Tax and horizon')
-    tax = st.slider('Capital gains tax (%)', 0, 50, 25)/100
-    realization = st.slider('Fraction of positive annual portfolio profit realized (%)', 0, 100, 20)/100
-    years = st.slider('Investment horizon (years)', 1, 50, 20)
-    capital = st.number_input('Initial capital', min_value=1., value=1_000_000., step=10_000.)
 
-if not ticker:
-    st.info('Enter a Yahoo Finance ticker.')
-    st.stop()
 try:
     with st.spinner('Downloading adjusted prices...'):
         prices = load_prices(ticker)
@@ -153,7 +142,39 @@ cols[1].metric('Annualized volatility (σ)', f'{sigma:.2%}')
 cols[2].metric('Historical CAGR', f"{row['CAGR']:.2%}")
 cols[3].metric('Historical total return', f"{row['Total Return']:.2%}")
 
-st.subheader('2. Interactive winning regions')
+st.subheader('2. Portfolio controls')
+# Synchronize the two sliders so the allocation always sums to 100%.
+def sync_bond():
+    st.session_state.bond_weight = 100.0 - st.session_state.leveraged_weight
+
+def sync_leveraged():
+    st.session_state.leveraged_weight = 100.0 - st.session_state.bond_weight
+
+if 'leveraged_weight' not in st.session_state:
+    st.session_state.leveraged_weight = 50.0
+if 'bond_weight' not in st.session_state:
+    st.session_state.bond_weight = 50.0
+col1, col2 = st.columns(2)
+with col1:
+    w = st.slider('Leveraged asset weight (%)', 0., 100., step=.5,
+                  key='leveraged_weight', on_change=sync_bond)/100
+    leverage = st.slider('Leverage multiplier', 1., 5., 3., .25)
+with col2:
+    st.slider('Bond weight (%)', 0., 100., step=.5,
+              key='bond_weight', on_change=sync_leveraged)
+    r = st.slider('Bond annual rate (%)', 0., 15., 5., .25)/100
+st.progress(w, text=f'Leveraged asset: {w:.1%} | Bonds: {1-w:.1%}')
+st.metric('Effective exposure to base asset', f'{leverage*w:.1%}')
+with st.expander('Advanced settings — costs and tax'):
+    rate_type = st.radio('Bond rate convention', ['Effective annual yield', 'Model annual log rate'], index=1)
+    bond_log = np.log1p(r) if rate_type == 'Effective annual yield' else r
+    cost = st.slider('Total annual leveraged fund cost (%)', 0., 25., 0., .25)/100
+    tax = st.slider('Capital gains tax (%)', 0, 50, 25)/100
+    realization = st.slider('Fraction of positive annual portfolio profit realized (%)', 0, 100, 20)/100
+    years = st.slider('Investment horizon (years)', 1, 50, 20)
+    capital = st.number_input('Initial capital', min_value=1., value=1_000_000., step=10_000.)
+
+st.subheader('3. Interactive winning regions')
 st.latex(r'(Lw_2-1)\mu+w_1r-w_2c>\frac{L^2w_2^2-1}{2}\sigma^2')
 a=leverage*w
 left=(a-1)*mu+(1-w)*bond_log-w*cost
@@ -184,7 +205,7 @@ fig.update_layout(xaxis_title='Annualized volatility σ (%)',yaxis_title='Annual
 st.plotly_chart(fig,use_container_width=True)
 st.markdown('🟢 Portfolio wins · 🔴 Base asset wins · ⚪ Equal · 🔵 Selected parameters')
 
-st.subheader('3. Growth comparison and optimal weights')
+st.subheader('4. Growth comparison and optimal weights')
 opt=float(optimal_weight(mu,sigma,leverage,bond_log,cost))
 weights=np.linspace(0,1,1001)
 _,curve=growth(mu,sigma,weights,leverage,bond_log,cost)
